@@ -70,6 +70,17 @@ func _process(dt: float) -> void:
 		_len = minf(_len, wall)   # после стены — отъезд от того места, где камера была
 		_len = lerpf(_len, want, 1.0 - exp(-dt * (LEN_IN if want < _len else LEN_OUT)))
 	_arm.spring_length = _len
+	# SpringArm пересчитывает препятствия только в шагах физики, а камера движется каждый кадр —
+	# между шагами она могла на кадр оказаться в стене. Луч в этом же кадре держит её перед стеной
+	var arm_len := minf(_len, _arm.get_hit_length())
+	var to := global_position + global_transform.basis.z * (arm_len + 0.3)
+	var q := PhysicsRayQueryParameters3D.create(global_position, to, _arm.collision_mask)
+	if target is CollisionObject3D:
+		q.exclude = [(target as CollisionObject3D).get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty():
+		arm_len = minf(arm_len, maxf(0.2, global_position.distance_to(hit["position"]) - 0.35))
+	camera.position = Vector3(0, 0, arm_len)
 	if _shake_t > 0.0:
 		# Тряска по настоящему времени: замедление времени её не растягивает
 		var rdt := dt / maxf(Engine.time_scale, 0.01)

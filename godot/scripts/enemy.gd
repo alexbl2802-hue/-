@@ -207,6 +207,7 @@ func _ready() -> void:
 			hgt = at.y
 		_add_crown(hgt, at)
 		_model.get_child(_model.get_child_count() - 1).scale = Vector3.ONE * T.get("scale", 1.0) * 0.8
+	_setup_beast()
 	global_position = home
 
 # ---------- Мобы на моделях Meshy: все движения — клипы Meshy (свои у модели или перенесённые
@@ -468,6 +469,8 @@ func set_active(on: bool) -> void:
 	if _ap and on != _anim_on:
 		_anim_on = on
 		_ap.active = on
+		if _pose:
+			_pose.active = on
 
 ## Анимация моба на модели: стойка, шаг/бег по скорости, удар (момент удара клипа совпадает
 ## с концом замаха), отскок/кувырок, реакция на удар (оглушение), прыжок-удар кролика
@@ -479,14 +482,21 @@ func _animate_char() -> void:
 	var speed := 1.0
 	if st != "windup" and st != "recover" and st != "leap":
 		_swing = false
-	if (_hop_t >= 0.0 and _hop_t < 0.5) or _dodge_t >= 0.0:
-		var dn := "Roll_Dodge_2" if model == "rabbit" and _dodge_t >= 0.0 else "Stand_Dodge"
+	var dn := "Roll_Dodge_2" if model == "rabbit" and _dodge_t >= 0.0 else "Stand_Dodge"
+	if ((_hop_t >= 0.0 and _hop_t < 0.5) or _dodge_t >= 0.0) and _ap.has_animation(dn):
 		if _ap.current_animation != dn:
 			_ap.play(dn, 0.08)
 			_ap.seek(0.0, true)
 		_ap.speed_scale = 2.0
 		return
 	var hit_anim: String = C.get("hit", "Hit_Reaction")
+	# Короткое вздрагивание от удара (не в атаке): клип реакции, быстро
+	if _hit_anim_t >= 0.0 and st not in ["windup", "recover", "aim", "leap"] and _ap.has_animation(hit_anim):
+		if _ap.current_animation != hit_anim:
+			_ap.play(hit_anim, 0.05)
+			_ap.seek(0.0, true)
+		_ap.speed_scale = 1.8
+		return
 	if st == "aim" and _ap.has_animation(C.get("aim", "")):
 		if _ap.current_animation != C["aim"]:
 			_ap.play(C["aim"], 0.1)
@@ -517,7 +527,7 @@ func _animate_char() -> void:
 		return
 	if _moving:
 		# Темп шага по длине шага клипа — ноги не скользят
-		if _speed_now > 1.4:
+		if _speed_now > 1.4 and st != "stalk":
 			want = C["run"][0]
 			speed = _speed_now / C["run"][1]
 		else:
@@ -968,6 +978,8 @@ func hit(dmg: int, dir: Vector3, crit := false) -> void:
 		_extra_hits = []
 	elif st == "idle" or st == "return":
 		st = "chase"
+	if _beast:
+		_beast_hit(dir, crit)
 	if model == "rabbit" and _char and _dodge_t < 0.0 and randf() < 0.3 and st != "stun":
 		_dodge_t = 0.0
 
@@ -1037,6 +1049,8 @@ func revive() -> void:
 	visible = true
 	_model.scale = Vector3.ONE
 	_model.rotation = Vector3(0, facing, 0)
+	_fled = false
+	_act = ""
 
 func reset_home() -> void:
 	if dead:
@@ -1079,7 +1093,9 @@ func _physics_process(dt: float) -> void:
 				_wander_t = randf_range(2.0, 6.0)
 				if T.get("roam", false) and randf() < 0.35:
 					_roam()
-				_wander = home + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6)) if randf() < 0.6 else null
+				_wander = home + Vector3(randf_range(-6, 6), 0, randf_range(-6, 6)) if randf() < (0.75 if _wild else 0.6) else null
+				if _wild:
+					_idle_pick()
 			if _wander != null:
 				var w: Vector3 = _wander - global_position
 				w.y = 0
@@ -1090,6 +1106,12 @@ func _physics_process(dt: float) -> void:
 					_wander = null
 			if can_see and dist < T["aggro"]:
 				st = "chase"
+				if _wild:
+					_on_aggro(dist)
+		"stalk", "threat", "flee":
+			var r: Array = _beast_state(dt, to_hero, dist, can_see, home_d)
+			mv = r[0]
+			sp = r[1]
 		"chase":
 			# Монстр гонится долго: сдаётся, только если герой очень далеко или он сам ушёл далеко от дома
 			if not can_see or dist > T["aggro"] * 3.5 or home_d > 90.0:
@@ -1120,7 +1142,7 @@ func _physics_process(dt: float) -> void:
 				_leap_dist = clampf(dist - (1.0 if _leap_atk else 2.2), 1.2, 4.5)
 			else:
 				mv = to_hero / dist
-				sp = T["speed"]
+				sp = T["speed"] * (_tempo_mult(dt) if _wild else 1.0)
 		"windup":
 			facing += angle_difference(facing, atan2(to_hero.x, to_hero.z)) * minf(1.0, dt * 10.0)
 			if _t >= _wind_len:
@@ -1174,6 +1196,8 @@ func _physics_process(dt: float) -> void:
 					hero.take_damage(int(T["dmg"] * 0.6), global_position, self)
 			if _t >= _rec_len:
 				st = "chase" if can_see and dist < T["aggro"] * 3.5 else "return"
+				if _wild and st == "chase":
+					_after_bite()
 		"return":
 			if home_d < 1.5:
 				st = "idle"
@@ -1181,10 +1205,12 @@ func _physics_process(dt: float) -> void:
 				mv = to_home / home_d
 				sp = T["speed"] * 0.7
 				hp = minf(T["hp"], hp + 10.0 * dt)
-				if can_see and dist < T["aggro"] * 0.9:
+				if can_see and dist < T["aggro"] * 0.9 and not (_wild and _fled):
 					st = "chase"
+					if _wild:
+						_on_aggro(dist)
 	# Обход препятствий (стены, дома, деревья, скалы) в погоне и по дороге домой
-	if sp > 0.0 and st in ["chase", "return"]:
+	if sp > 0.0 and st in ["chase", "return", "stalk", "flee"]:
 		mv = _steer(mv, dt)
 	if sp > 0.0:
 		facing += angle_difference(facing, atan2(mv.x, mv.z)) * minf(1.0, dt * 8.0)
@@ -1209,7 +1235,9 @@ func _physics_process(dt: float) -> void:
 	if _hop_t >= 0.0:
 		_hop_t += dt
 		if _hop_t < HOP_TIME:
-			hv += -Vector3(sin(facing), 0, cos(facing)) * HOP_SPEED
+			hv += (_hop_dir if _hop_dir != Vector3.ZERO else -Vector3(sin(facing), 0, cos(facing))) * HOP_SPEED
+		elif _hop_t > 0.5:
+			_hop_dir = Vector3.ZERO
 		elif _hop_t > 0.5:
 			_hop_t = -1.0
 	if _block_t >= 0.0:
@@ -1226,10 +1254,287 @@ func _physics_process(dt: float) -> void:
 	_tilt = _tilt.lerp(Vector2.ZERO, minf(1.0, dt * 9.0))
 	_model.rotation.x = _tilt.x
 	_model.rotation.z = _tilt.y
+	if _beast:
+		_beast_motion(dt, to_hero, dist)
 	_animate(dt)
 	# Вспышка при попадании
 	if _flash > 0.0:
 		_set_flash(maxf(0.0, _flash - dt * 5.0))
+
+# ---------- Звери (волк, паук, кролик): повадки и живые движения
+## Охота: заметив героя, зверь не бежит по прямой, а подкрадывается — обходит по дуге, пригнувшись,
+## ждёт момента (герой отвернулся или время вышло), угрожает (оскал, паук встаёт на дыбы) и бросается.
+## После укуса отскакивает вбок-назад и снова кружит. Волки охотятся стаей и заходят с разных сторон.
+## Сильно раненный зверь убегает, прихрамывая. Без героя — бродит парами, нюхает землю, оглядывается.
+## Поверх клипов: наклон в поворотах и при разгоне/торможении, тело по склону, голова следит за героем
+## и качается в такт шагу, дыхание (после бега чаще), хвост, отдёргивание от удара.
+var _beast := false            # зверь: живые движения
+var _wild := false             # зверь, не босс: повадки охотника
+var _pose: BeastPose
+var _tempo := 1.0              # свой темп у каждого зверя
+var _tempo_ph := 0.0
+var _burst_t := 0.0            # рывок после угрозы
+var _stalk_len := 0.0
+var _stalk_side := 1.0
+var _stalk_r := 5.0
+var _threat_len := 0.6
+var _flee_len := 4.0
+var _fled := false
+var _act := ""                 # без героя: sniff / look / rest
+var _act_t := 0.0
+var _hop_dir := Vector3.ZERO
+var _fatigue := 0.0
+var _breath_ph := 0.0
+var _look := Vector2.ZERO
+var _lean := Vector2.ZERO
+var _flinch_v := Vector3.ZERO
+var _hit_anim_t := -1.0
+var _prev_facing := 0.0
+var _prev_speed := 0.0
+var _gait := 0.0
+
+func _setup_beast() -> void:
+	if _char == null or not model in ["wolf", "spider", "spider_queen", "rabbit"]:
+		return
+	_beast = true
+	_wild = not T.get("boss", false) and guard_room == null
+	_tempo = randf_range(0.88, 1.12)
+	_tempo_ph = randf() * TAU
+	_prev_facing = facing
+	var sks := _char.find_children("*", "Skeleton3D", true, false)
+	if sks.is_empty():
+		return
+	var sk: Skeleton3D = sks[0]
+	_pose = BeastPose.new()
+	_pose.name = "BeastPose"
+	sk.add_child(_pose)
+	# раньше пружинного хвоста: хвост качается уже от новой позы
+	var spring := sk.get_node_or_null("TailSpring")
+	if spring:
+		sk.move_child(_pose, spring.get_index())
+	if not _pose.setup("spider" if model == "spider_queen" else model, _model):
+		_pose.queue_free()
+		_pose = null
+
+func _hero_dir_from(p: Vector3) -> Vector3:
+	var d: Vector3 = p - hero.global_position
+	d.y = 0.0
+	return d.normalized() if d.length() > 0.01 else Vector3.FORWARD
+
+## Заметил героя: подкрасться (если между ними открыто) или сразу в погоню
+func _on_aggro(dist: float) -> void:
+	_act = ""
+	if dist > float(T["reach"]) + 2.5 and _path_free(-_hero_dir_from(global_position), minf(dist, 6.0)):
+		_start_stalk(dist, randf_range(1.4, 3.2) if model != "rabbit" else randf_range(0.8, 1.6))
+	if model == "wolf":
+		_alert_pack()
+
+func _start_stalk(dist: float, length: float) -> void:
+	st = "stalk"
+	_t = 0.0
+	_stalk_len = length
+	_stalk_r = clampf(dist * 0.8, 4.0, 7.0) if model != "rabbit" else clampf(dist * 0.8, 3.5, 5.0)
+	# стая: заходить с той стороны, где других волков нет
+	_stalk_side = 1.0 if randf() < 0.5 else -1.0
+	var me := _hero_dir_from(global_position)
+	var sum := 0.0
+	for e in _pack(20.0):
+		sum += me.cross(_hero_dir_from(e.global_position)).y
+	if absf(sum) > 0.05:
+		_stalk_side = -signf(sum)
+
+## Волки рядом (кроме себя)
+func _pack(radius: float) -> Array:
+	var out: Array = []
+	var p := get_parent()
+	if model != "wolf" or p == null or not "list" in p:
+		return out
+	for e in p.list:
+		if e != self and is_instance_valid(e) and not e.dead and e.model == "wolf" and e._wild \
+				and e.global_position.distance_to(global_position) < radius:
+			out.append(e)
+	return out
+
+## Волк поднимает стаю: ближние волки тоже начинают охоту
+func _alert_pack() -> void:
+	for e in _pack(20.0):
+		if e.st in ["idle", "return"] and e.is_physics_processing():
+			var d: float = e.global_position.distance_to(hero.global_position)
+			e.st = "chase"
+			e._on_aggro(d)
+
+## Подкрадывание, угроза, бегство. Итог: [направление, скорость]
+func _beast_state(dt: float, to_hero: Vector3, dist: float, can_see: bool, home_d: float) -> Array:
+	var away := -to_hero / dist
+	match st:
+		"stalk":
+			if not can_see or dist > T["aggro"] * 3.5 or home_d > 90.0:
+				st = "return"
+				return [Vector3.ZERO, 0.0]
+			if dist < float(T["reach"]) + 0.3 and _t > 0.6:   # после отскока — сначала покружить
+				_start_attack()
+				return [Vector3.ZERO, 0.0]
+			var tangent := away.cross(Vector3.UP) * _stalk_side
+			var mv := (tangent + -away * clampf((dist - _stalk_r) * 0.6, -1.0, 1.0)).normalized()
+			if not _path_free(mv, 1.5):
+				_stalk_side = -_stalk_side   # упёрся — кружить в другую сторону
+			var hero_fwd := Vector3(sin(hero.facing), 0, cos(hero.facing))
+			if _t >= _stalk_len or (_t > 0.7 and hero_fwd.dot(away) < -0.3):
+				st = "threat"
+				_t = 0.0
+				_threat_len = {"wolf": 0.7, "rabbit": 0.45}.get(model, 0.6)
+			# крадётся шагом: темп клипа шага ×1,6
+			return [mv, float(C["walk"][1]) * 1.6 * _tempo_mult(dt)]
+		"threat":
+			facing += angle_difference(facing, atan2(to_hero.x, to_hero.z)) * minf(1.0, dt * 8.0)
+			if dist < float(T["reach"]):
+				_start_attack()
+			elif _t >= _threat_len:
+				st = "chase"
+				_burst_t = 1.1
+			return [Vector3.ZERO, 0.0]
+		"flee":
+			if _t >= _flee_len or home_d > 90.0:
+				st = "return"
+				return [Vector3.ZERO, 0.0]
+			if dist < float(T["reach"]) + 0.2 and _t > 0.8:
+				_start_attack()   # загнали — огрызается
+				return [Vector3.ZERO, 0.0]
+			# хромает: скорость то падает, то возвращается
+			return [away, T["speed"] * 0.85 * (0.65 + 0.35 * absf(sin(_t * 7.0)))]
+	return [Vector3.ZERO, 0.0]
+
+## Неровный темп: у каждого зверя свой, с рывками; паук бежит перебежками
+func _tempo_mult(_dt: float) -> float:
+	var m := _tempo * (1.0 + 0.12 * sin(_t * 2.3 + _tempo_ph))
+	if _burst_t > 0.0:
+		m *= 1.3
+	if model in ["spider", "spider_queen"] and fmod(_t + _tempo_ph, 0.75) < 0.12:
+		m *= 0.15
+	return m
+
+## После укуса: отскок вбок-назад и снова кружить (иногда — сразу новый бросок)
+func _after_bite() -> void:
+	var fwd := Vector3(sin(facing), 0, cos(facing))
+	var side := fwd.cross(Vector3.UP) * (1.0 if randf() < 0.5 else -1.0)
+	_hop_dir = (-fwd * 0.75 + side * 0.65).normalized()
+	_hop_t = 0.0
+	if randf() < 0.65:
+		_start_stalk(4.5, randf_range(0.6, 1.4))
+
+func _beast_hit(dir: Vector3, crit: bool) -> void:
+	# отдёргивание: верх тела уходит по направлению удара
+	var ld := Vector3(dir.x, 0, dir.z).rotated(Vector3.UP, -facing)
+	if ld.length() > 0.01:
+		_flinch_v = Vector3.UP.cross(ld.normalized()) * (0.35 if crit else 0.22)
+	if st not in ["windup", "recover", "aim", "leap"]:
+		_hit_anim_t = 0.0
+	if not _wild:
+		return
+	if model == "wolf":
+		_alert_pack()
+	if hp < float(T["hp"]) * 0.25 and not _fled and st not in ["windup", "aim", "leap"]:
+		st = "flee"
+		_t = 0.0
+		_flee_len = randf_range(3.5, 5.5)
+		_fled = true
+		_extra_hits = []
+	elif st in ["stalk", "threat"]:
+		st = "chase"     # ранили, пока кружил, — бросается в ответ
+		_burst_t = 0.8
+	elif crit and st == "chase":
+		_hop_dir = Vector3(dir.x, 0, dir.z).normalized()   # испугался сильного удара — отпрыгнул
+		_hop_t = 0.0
+
+## Без героя: понюхать землю, оглядеться, передохнуть; волки бродят рядом с другим волком
+func _idle_pick() -> void:
+	if _wander == null and randf() < 0.6:
+		var acts: Array = ["sniff", "look", "rest"] if model == "wolf" else ["sniff", "look"]
+		_act = acts[randi() % acts.size()]
+		_act_t = randf_range(4.0, 8.0) if _act == "rest" else randf_range(1.5, 3.5)
+	elif model == "wolf" and _wander != null:
+		var buddies := _pack(25.0)
+		if not buddies.is_empty() and randf() < 0.5:
+			var b: Node3D = buddies[0]
+			_wander = b.global_position + Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+
+func _beast_motion(dt: float, to_hero: Vector3, dist: float) -> void:
+	_burst_t -= dt
+	if _hit_anim_t >= 0.0:
+		_hit_anim_t += dt
+		if _hit_anim_t > 0.22:
+			_hit_anim_t = -1.0
+	if st != "idle" or _moving:
+		_act = ""
+	elif _act != "":
+		_act_t -= dt
+		if _act_t <= 0.0:
+			_act = ""
+	var top: float = T["speed"]
+	# Усталость после бега — дыхание чаще и глубже
+	_fatigue = minf(1.0, _fatigue + dt / 5.0) if _speed_now > top * 0.6 else maxf(0.0, _fatigue - dt / 7.0)
+	_breath_ph += dt * TAU * ((0.35 if _act == "rest" else 0.45) + 0.9 * _fatigue)
+	_gait += dt * (1.5 + _speed_now * 1.6)
+	# Наклон: в поворотах — вбок, при разгоне — вперёд, при торможении — назад
+	var turn := angle_difference(_prev_facing, facing) / maxf(dt, 0.001)
+	var acc := (_speed_now - _prev_speed) / maxf(dt, 0.001)
+	_prev_facing = facing
+	_prev_speed = _speed_now
+	var biped := model == "rabbit"
+	var pitch := clampf(acc * 0.012, -0.12, 0.12)
+	var roll := clampf(-turn * _speed_now * 0.03, -0.28, 0.28) * (0.5 if biped else 1.0)
+	# Поза охотника: пригнулся (нос вниз), угроза — ещё ниже; паук при угрозе встаёт на дыбы
+	match st:
+		"stalk":
+			pitch += 0.06
+		"threat":
+			pitch += -0.22 if model in ["spider", "spider_queen"] else 0.1
+	# Тело по склону — все лапы на земле (снаружи; в подземельях пол ровный)
+	if not biped and not in_dungeon and not world2 and is_on_floor():
+		var fwd := Vector3(sin(facing), 0, cos(facing))
+		var left := Vector3(cos(facing), 0, -sin(facing))
+		var L: float = float(T["r"]) * 2.0 + 0.6
+		var p := global_position
+		var df: float = WorldGen.ground_at(p.x + fwd.x * L * 0.5, p.z + fwd.z * L * 0.5) - WorldGen.ground_at(p.x - fwd.x * L * 0.5, p.z - fwd.z * L * 0.5)
+		var dl: float = WorldGen.ground_at(p.x + left.x * L * 0.35, p.z + left.z * L * 0.35) - WorldGen.ground_at(p.x - left.x * L * 0.35, p.z - left.z * L * 0.35)
+		pitch += clampf(-atan2(df, L), -0.45, 0.45)
+		roll += clampf(atan2(dl, L * 0.7), -0.35, 0.35)
+	_lean = _lean.lerp(Vector2(pitch, roll), minf(1.0, dt * 6.0))
+	_model.rotation.x += _lean.x
+	_model.rotation.z += _lean.y
+	if _pose == null:
+		return
+	# Голова: следит за героем, когда знает о нём; без героя — нюхает землю или оглядывается
+	var want := Vector2.ZERO
+	var aware := st in ["chase", "stalk", "threat", "windup", "recover", "aim", "flee"]
+	if aware:
+		var rel := angle_difference(facing, atan2(to_hero.x, to_hero.z))
+		want.x = clampf(rel, -1.0, 1.0)
+		want.y = {"stalk": 0.18, "threat": 0.28}.get(st, 0.0)
+	elif _act == "sniff":
+		want = Vector2(0.15 * sin(_t * 1.3), 0.55 + 0.08 * sin(_t * 7.0))
+	elif _act == "look":
+		want = Vector2(0.9 * sin(_t * 0.8), -0.1)
+	elif _act == "rest":
+		want = Vector2(0.0, 0.3)
+	# в такт шагу голова кивает
+	if _moving:
+		want.y += sin(_gait * 2.0) * 0.05 * minf(1.0, _speed_now / 4.0)
+	_look = _look.lerp(want, minf(1.0, dt * 5.0))
+	_pose.look = _look
+	_breath_ph = fmod(_breath_ph, TAU)
+	_pose.breath = (0.5 + 0.5 * sin(_breath_ph)) * (0.35 + 0.65 * _fatigue)
+	_flinch_v = _flinch_v.lerp(Vector3.ZERO, minf(1.0, dt * 7.0))
+	_pose.flinch = _flinch_v
+	_pose.jaw = lerpf(_pose.jaw, 1.0 if st == "threat" else (0.7 if st == "windup" else 0.0), minf(1.0, dt * 10.0))
+	# Хвост волка: крадётся — опущен, угроза — поднят, бежит — вытянут, бегство — поджат, отдых — покачивается
+	var tl := Vector2(-0.15, 0.2 * sin(_t * 1.4))
+	match st:
+		"stalk": tl = Vector2(-0.35, 0.0)
+		"threat": tl = Vector2(0.5, 0.0)
+		"flee": tl = Vector2(-0.6, 0.0)
+		"chase": tl = Vector2(0.1, 0.0)
+	_pose.tail = _pose.tail.lerp(tl, minf(1.0, dt * 4.0))
 
 # ---------- Обход препятствий: луч вперёд на высоте груди; если путь закрыт — ближайшее свободное
 # направление под углом (сторона запоминается, чтобы не метаться). Другие монстры и герой не мешают.
