@@ -12,11 +12,11 @@ const LIST := [
 	{"id": "regen", "icon": "🌿", "name": "Регенерация", "max": 7, "lvl": 2},
 	{"id": "crit", "icon": "🎯", "name": "Крит. удар", "max": 7, "lvl": 4},
 	{"id": "dash", "icon": "💨", "name": "Рывок", "max": 10, "lvl": 5, "active": true},
-	# Приём «Горизонталь»: широкий взмах справа налево по всем впереди
-	{"id": "horizontal", "icon": "↔", "name": "Горизонталь", "max": 5, "lvl": 3, "active": true},
+	# Приём «Боковой разрез»: широкий взмах слева направо по всем впереди
+	{"id": "horizontal", "icon": "↔", "name": "Боковой разрез", "max": 5, "lvl": 3, "active": true},
 	{"id": "vamp", "icon": "🩸", "name": "Вампиризм", "max": 7, "lvl": 6},
 	# Приёмы меча — у каждого типа оружия свой, кнопка ✦ на экране
-	{"id": "art_sword", "icon": "⚡", "name": "Резкий выпад", "max": 5, "lvl": 2, "active": true, "art": "sword"},
+	{"id": "art_sword", "icon": "⚡", "name": "Укол", "max": 5, "lvl": 2, "active": true, "art": "sword"},
 	{"id": "art_great", "icon": "💥", "name": "Сокрушающий удар", "max": 5, "lvl": 2, "active": true, "art": "great"},
 	{"id": "art_rapier", "icon": "✴️", "name": "Звёздный укол", "max": 5, "lvl": 2, "active": true, "art": "rapier"},
 	{"id": "art_dagger", "icon": "🌑", "name": "Теневой надрез", "max": 5, "lvl": 2, "active": true, "art": "dagger"},
@@ -83,8 +83,8 @@ static func desc(id: String, r: int) -> String:
 		"crit": return "%d%% шанс двойного урона" % (8 * r)
 		"dash": return dash_desc(1.0 + 0.1 * r, dash_cd(r))
 		"vamp": return "Лечение: %d%% от урона" % (4 * r)
-		"horizontal": return "Широкий взмах по всем впереди: %d%% урона, откат %s с" % [roundi((1.6 + 0.2 * (maxi(1, r) - 1)) * 100), String.num(horizontal_cd(r))]
-		"art_sword": return "С мечом: стойка, рывок вперёд на 5 м — %d%% урона всем на пути, откат %s с" % [roundi(art_mult(2.2, r) * 100), String.num(art_cd(r))]
+		"horizontal": return "Разрез слева направо по всем впереди: %d%% урона, откат %s с" % [roundi((1.6 + 0.2 * (maxi(1, r) - 1)) * 100), String.num(horizontal_cd(r))]
+		"art_sword": return "С мечом: укол с выпадом на 5 м — %d%% урона всем на пути, откат %s с" % [roundi(art_mult(2.2, r) * 100), String.num(art_cd(r))]
 		"art_great": return "С двуручником: удар сверху по площади — %d%% урона и оглушение, откат %s с" % [roundi(art_mult(2.8, r) * 100), String.num(art_cd(r))]
 		"art_rapier": return "С рапирой: пять быстрых уколов по %d%% урона, откат %s с" % [roundi(art_mult(0.75, r) * 100), String.num(art_cd(r))]
 		"art_dagger": return "С кинжалом: мгновенно за спину врага, крит %d%% урона, откат %s с" % [roundi(art_mult(3.0, r) * 100), String.num(art_cd(r))]

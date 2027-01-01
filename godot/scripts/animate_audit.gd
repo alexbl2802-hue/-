@@ -436,7 +436,7 @@ func audit_gait() -> void:
 	_audit_skills(ap, sk, x)
 	n.queue_free()
 
-## Приёмы по ключевым позам: удар «Горизонтали» (пик скорости руки с мечом), оборот вихря
+## Приёмы по ключевым позам: удар «Бокового разреза» (пик скорости руки с мечом), оборот вихря
 ## (поворот корпуса до 360°), стойка защиты — совпадают ли с числами героя
 func _audit_skills(ap: AnimationPlayer, sk: Skeleton3D, x: Transform3D) -> void:
 	var cm: Dictionary = (load("res://scripts/hero.gd") as Script).get_script_constant_map()
@@ -455,9 +455,9 @@ func _audit_skills(ap: AnimationPlayer, sk: Skeleton3D, x: Transform3D) -> void:
 		sk.force_update_all_bone_transforms()
 		var hb := sk.get_bone_global_pose(hips).basis
 		return [x * sk.get_bone_global_pose(hand).origin, atan2(hb.z.x, hb.z.z)]
-	# «Горизонталь»: момент удара — самая быстрая рука на отрезке клипа
+	# «Боковой разрез»: момент удара — самая быстрая рука на отрезке клипа
 	var hz: Array = cm.get("HZ_KEYS", [])
-	var clip := "Reaping_Swing"
+	var clip := "SideCut"
 	if ap.has_animation(clip) and hz.size() >= 4:
 		var best := 0.0
 		var best_t := 0.0
@@ -471,9 +471,9 @@ func _audit_skills(ap: AnimationPlayer, sk: Skeleton3D, x: Transform3D) -> void:
 				best = v
 				best_t = t
 			prev = p
-		add("INFO", "SKILL", clip, "«Горизонталь»: удар клипа %.2f с (рука %.1f м/с), в игре %.2f с" % [best_t, best, hz[2][1]])
+		add("INFO", "SKILL", clip, "«Боковой разрез»: удар клипа %.2f с (рука %.1f м/с), в игре %.2f с" % [best_t, best, hz[2][1]])
 		if absf(best_t - float(hz[2][1])) > 0.1:
-			add("WARNING", "SKILL_SYNC", clip, "удар «Горизонтали» не в такт: клип %.2f с, игра %.2f с" % [best_t, hz[2][1]])
+			add("WARNING", "SKILL_SYNC", clip, "удар «Бокового разреза» не в такт: клип %.2f с, игра %.2f с" % [best_t, hz[2][1]])
 	# Защита: к стойке рука с мечом поднята перед собой
 	clip = "Block10"
 	if ap.has_animation(clip) and cm.has("BLOCK_CLIP"):

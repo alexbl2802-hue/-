@@ -1,5 +1,5 @@
 ## Герой: модель из блоков, движение относительно камеры, прыжок, плавание,
-## бой мечом, умения Рывок, Горизонталь и приёмы оружия, урон, лечение, смерть.
+## бой мечом, умения Рывок, Боковой разрез и приёмы оружия, урон, лечение, смерть.
 extends CharacterBody3D
 
 signal hurt(dmg: int)
@@ -260,9 +260,11 @@ func _attach_character() -> void:
 	_build_gear(sk)
 	_anim.play(A_IDLE if _has_idle else A_SLASH)
 	_anim.seek(0.0, true)
-	# Все движения — клипы Meshy (сценарий «Meshy animations» → tools/prepare_models.py meshy_clips)
+	# Базовые движения — клипы Meshy (сценарий «Meshy animations» → tools/prepare_models.py meshy_clips)
 	# Дерево анимаций: плавные переходы и удар на бегу (только верх тела)
 	if _has_idle and _anim.has_animation(A_DASH):
+		var stance := _anim.get_animation(A_STANCE if _anim.has_animation(A_STANCE) else A_SLASH)
+		preload("res://scripts/anim/blender_moves.gd").install(_anim, sk, stance, _sword.basis.y)
 		_ha = HeroAnim.new()
 		add_child(_ha)
 		var acts := {"slash": A_SLASH, "dash": A_DASH, "air": RUN_CLIP}
@@ -488,14 +490,14 @@ func _animate_tree(dt: float, on_floor: bool, moving: bool) -> void:
 	_ha.locomotion(_speed_now, lerpf(1.0, stride_t, clampf(_speed_now / LOCO_WALK_FROM, 0.0, 1.0)))
 	var upper := on_floor and moving and _speed_now > 1.0
 	if _move != "":
-		# Уклонения, Switch, реакции, «Горизонталь» — анимация целиком, с начала
+		# Уклонения, Switch, реакции, «Боковой разрез» — анимация целиком, с начала
 		var start := 0.0
 		var sc := 1.0
 		if MESHY_MOVES.has(_move) and _ha._names.get(_move, "") == MESHY_MOVES[_move][0]:
 			start = MESHY_MOVES[_move][1]
 			sc = MESHY_MOVES[_move][2]
 		if _move == "horizontal" and _ha._names.get("horizontal", "") == MESHY_MOVES["horizontal"][0]:
-			# «Горизонталь» по ключевым позам клипа: замах — в конец стойки, удар — в момент удара
+			# «Боковой разрез» по ключевым позам клипа: замах — в конец стойки, удар — в момент удара
 			_ha.follow(_move, _key_t(HZ_KEYS, _move_t), dt)
 		else:
 			_ha.act(_move, start if _move_new else -1.0, sc)
@@ -509,10 +511,12 @@ func _animate_tree(dt: float, on_floor: bool, moving: bool) -> void:
 	elif _unblock_t >= 0.0 and _ha._names.has("block") and attack_t < 0.0 and _dash_t < 0.0 and _art_t < 0.0:
 		# Кнопку отпустили — меч опускается обратно по тому же клипу
 		_ha.follow("block", lerpf(BLOCK_CLIP[1], BLOCK_FROM, clampf(_unblock_t / BLOCK_LOWER, 0.0, 1.0)), dt, upper)
+	elif _art_t >= 0.0 and _art == "sword" and _ha._names.has("art_sword"):
+		_ha.follow("art_sword", _key_t(THRUST_KEYS, _art_t), dt)
 	elif _art_t >= 0.0 and _ha._names.has("art_" + _art):
 		# Приём — клип Meshy: удар клипа совпадает с моментом удара приёма
 		var ac: Array = ART_CLIPS[_art]
-		var sp: float = LUNGE_CLIP_SPEED if _art == "sword" else ac[2]
+		var sp: float = ac[2]
 		var start: float = maxf(0.0, ac[1] - (_art_charge() + 0.08) * sp)
 		_ha.act("art_" + _art, start if _new_swing or _ha.current() != "art_" + _art else -1.0, sp)
 	elif _art_t >= 0.0:
@@ -827,7 +831,7 @@ func _show_shield() -> void:
 		_shields[k].visible = k == kind
 
 # ---------- Бой
-# ---------- Уклонения, Switch, реакции на удары, приём «Горизонталь»
+# ---------- Уклонения, Switch, реакции на удары, приём «Боковой разрез»
 ## Движение: длина (с), скорость (м/с) с from по to, неуязвимость [с, по], что дальше
 const MOVES := {
 	"dodge_back": {"len": 0.7, "speed": 6.0, "from": 0.08, "to": 0.45, "inv": [0.03, 0.45]},
@@ -844,7 +848,7 @@ const MOVES := {
 	"land": {"len": 0.4},                                           # приземление после высокого падения
 }
 const DODGE_CD := 0.7
-const HZ_CHARGE := 0.3        # «Горизонталь»: конец замаха
+const HZ_CHARGE := 0.3        # «Боковой разрез»: конец замаха
 const HZ_HIT := 0.4           # момент удара
 const HZ_LEN := 0.95
 ## Клипы Meshy для движений: действие → [клип, с какой секунды, темп]
@@ -852,12 +856,12 @@ const MESHY_MOVES := {
 	"dodge_back": ["Stand_Dodge", 0.0, 2.0],
 	"dodge_left": ["Quick_Step_and_Spin_Dodge", 0.0, 2.0],
 	"dodge_right": ["Quick_Step_and_Spin_Dodge", 0.0, 2.0],
-	"roll": ["Roll_Dodge", 0.0, 2.0],
+	"roll": ["ForwardRoll", 0.0, 1.4 / 0.9],
 	"switch": ["Sword_Parry_Backward", 0.0, 2.0],
 	"hit_heavy": ["Hit_Reaction", 0.0, 2.0],
 	"knockdown": ["Knock_Down", 0.0, 1.8],
 	"getup": ["Rightward_Spin", 2.0, 2.9],   # перекат по земле и подъём в стойку
-	"horizontal": ["Reaping_Swing", 2.6, 1.8],   # широкий взмах по дуге: удар клипа ≈3,3 с = HZ_HIT
+	"horizontal": ["SideCut", 0.0, 1.0],
 	"stop": ["Sprint_and_Sudden_Stop", 0.6, 1.4],
 	"land": ["Dive_Down_and_Land", 1.25, 0.9],
 	"stun": ["Hit_Reaction", 0.0, 1.0],      # оглушение — та же реакция медленнее
@@ -961,7 +965,7 @@ const FIGHT_NEAR := 12.0
 const ATTACK_CLIPS := [["Double_Combo_Attack", 0.63], ["Double_Combo_Attack", 1.17], ["Attack", 1.07]]
 const ATTACK_SEG := 0.8        # сколько секунд клипа занимает один удар героя
 ## Приёмы меча: тип оружия → [клип, момент (первого) удара, темп]
-const ART_CLIPS := {"sword": ["Thrust_Slash", 0.73, 1.0], "great": ["Charged_Slash", 1.2, 1.0], "rapier": ["Triple_Combo_Attack", 0.77, 2.4], "dagger": ["Weapon_Combo_2", 1.3, 1.6]}
+const ART_CLIPS := {"sword": ["SwordThrust", 0.5, 1.0], "great": ["Charged_Slash", 1.2, 1.0], "rapier": ["Triple_Combo_Attack", 0.77, 2.4], "dagger": ["Weapon_Combo_2", 1.3, 1.6]}
 const BLOCK_CLIP := ["Block10", 0.35]
 var _move := ""
 var _move_t := 0.0
@@ -1036,7 +1040,7 @@ func _update_move(dt: float) -> Vector3:
 			_start_move(nxt, Vector3.ZERO)
 	return hv
 
-## «Горизонталь»: широкий взмах — урон всем впереди в полукруге, отбрасывает вбок
+## «Боковой разрез»: широкий взмах — урон всем впереди в полукруге, отбрасывает вбок
 const HZ_ARC := 1.45          # ±83° от взгляда
 func horizontal_mult(r: int) -> float:
 	return 1.6 + 0.2 * (maxi(1, r) - 1)
@@ -1053,28 +1057,27 @@ func _horizontal_hit() -> void:
 			continue
 		if absf(angle_difference(facing, atan2(v.x, v.z))) > HZ_ARC and d > e.T["r"] + 0.7:
 			continue
-		_deal(e, horizontal_mult(r) * _wt()["dmg"], (v / d + left * 0.8).normalized())
+		_deal(e, horizontal_mult(r) * _wt()["dmg"], (v / d - left * 0.8).normalized())
 		Game.wear_weapon()
 		hits += 1
 	if hits > 0:
 		_finisher_fx()
 
-## Один враг под «Горизонталью»
+## Один враг под «Боковой разрезю»
 func _horizontal_one(e: Node3D, v: Vector3, d: float) -> void:
-	# «Горизонталь» — полукруг впереди: за спиной клинок уже на доводке и не режет
+	# «Боковой разрез» — полукруг впереди: за спиной клинок уже на доводке и не режет
 	if absf(angle_difference(facing, atan2(v.x, v.z))) > HZ_ARC:
 		_sweep_hits.erase(e.get_instance_id())
 		return
 	var left := Vector3(cos(facing), 0, -sin(facing))
-	_deal(e, horizontal_mult(Game.rank("horizontal")) * _wt()["dmg"], (v / d + left * 0.8).normalized())
+	_deal(e, horizontal_mult(Game.rank("horizontal")) * _wt()["dmg"], (v / d - left * 0.8).normalized())
 	Game.wear_weapon()
 	if _sweep_hits.size() == 1:
 		_finisher_fx()
 
 # ---------- Ключевые позы приёмов (секунды клипа по времени приёма) и удар по ходу клинка
-# Замер клипов: рука с мечом и поворот корпуса (tests: tools/gait). Reaping_Swing: рука у бока 2,80 ·
-# замах 3,05 · удар (кисть 7 м/с) 3,28 · доводка 3,70. Block10: подъём меча 0 → стойка 0,35.
-const HZ_KEYS := [[0.0, 2.80], [HZ_CHARGE, 3.05], [HZ_HIT, 3.28], [HZ_LEN, 3.70]]
+# Кадры Blender 11 (замах), 16 (центр дуги), 21 (доводка).
+const HZ_KEYS := [[0.0, 0.0], [HZ_CHARGE, 10.0 / 30.0], [HZ_HIT, 0.5], [0.50, 20.0 / 30.0], [HZ_LEN, 1.0]]
 const HZ_SWEEP := [0.27, 0.50]           # время приёма, когда клинок режет
 const BLOCK_FROM := 0.0
 const BLOCK_RAISE := 0.15                # меч в защиту — за столько секунд
@@ -1161,11 +1164,13 @@ func block_reduce() -> float:
 ## Приёмы меча: стойка со свечением клинка → приём → заминка (герой беззащитен)
 const ART_CHARGE := 0.3
 const ART_RECOVER := 0.5
-# «Резкий выпад» быстрее: стойка короче, рывок и клип удара быстрее, заминка меньше
+# «Укол» быстрее: стойка короче, рывок и клип удара быстрее, заминка меньше
 const LUNGE_CHARGE := 0.16
 const LUNGE_RECOVER := 0.3
 const LUNGE_DASH := 0.17       # рывок вперёд (было 0,25 с) — та же длина, быстрее
-const LUNGE_CLIP_SPEED := 1.6  # клип Thrust_Slash быстрее (было 1,0)
+const THRUST_KEYS := [[0.0, 0.0], [LUNGE_CHARGE, 0.4], [LUNGE_CHARGE + 0.08, 0.5],
+	[LUNGE_CHARGE + LUNGE_DASH, 0.6], [LUNGE_CHARGE + LUNGE_DASH + LUNGE_RECOVER, 1.0]]
+
 
 func _art_charge() -> float:
 	return LUNGE_CHARGE if _art == "sword" else ART_CHARGE
@@ -1768,7 +1773,7 @@ func _physics_process(dt: float) -> void:
 	# Приём меча
 	if _art_t >= 0.0:
 		hv = _art_update(dt)
-	# Уклонение, реакция или «Горизонталь» — своё движение вместо джойстика
+	# Уклонение, реакция или «Боковой разрез» — своё движение вместо джойстика
 	if _move != "":
 		hv = _update_move(dt)
 		_speed_now = lerpf(_speed_now, 0.0, minf(1.0, dt * 10.0))
