@@ -43,6 +43,17 @@ def digest(paths):
     return h.hexdigest()[:12]
 
 
+# Старые APK не оставляли отметку о проверке. SHA-256 взяты из GitHub Releases.
+LEGACY = json.loads(Path(__file__).with_name("pack_hashes_73_74.json").read_text())
+
+
+def manifest_entry(dst):
+    with dst.open("rb") as stream:
+        checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {"name": dst.name, "size": dst.stat().st_size, "sha256": checksum,
+            "legacy": LEGACY.get(dst.name, [])}
+
+
 def main():
     godot, outdir = sys.argv[1], Path(sys.argv[2]).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +69,7 @@ def main():
         dst = outdir / name
         subprocess.run([godot, "--headless", "--path", str(G), "--export-pack", "Data", str(dst)], check=True,
                        stdout=subprocess.DEVNULL)
-        packs.append({"name": name, "size": dst.stat().st_size})
+        packs.append(manifest_entry(dst))
         print("%-50s %7.1f МБ  (%d файлов)" % (name, dst.stat().st_size / 1e6, len(paths)))
     (G / "export_presets.cfg").write_text(presets)
     (G / "data").mkdir(exist_ok=True)

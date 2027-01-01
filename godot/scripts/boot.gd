@@ -13,6 +13,8 @@ const MAIN := "res://scenes/main.tscn"
 const DIR := "user://packs/"
 const LIST := "res://data/packs.json"
 
+var _cache := preload("res://scripts/pack_cache.gd").new()
+var _paths := {}
 var _ls: LoadingScreen
 var _packs: Array = []        # [{name, size}]
 var _queue: Array = []        # что ещё скачать
@@ -63,12 +65,25 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	_dm_init()
 	_cleanup()
+	# Проверка старой установки может прочитать больше гигабайта.
+	# Пока рабочий поток сверяет файлы, экран загрузки остаётся отзывчивым.
+	_ls.note.text = "Проверяю данные игры…"
+	var task := WorkerThreadPool.add_task(_scan_packs)
+	while not WorkerThreadPool.is_task_completed(task):
+		await get_tree().process_frame
+	WorkerThreadPool.wait_for_task_completion(task)
+	_ls.note.text = ""
+	_start_downloads()
+
+func _scan_packs() -> void:
 	for p in _packs:
-		var f := _pack_path(p["name"])
-		if FileAccess.file_exists(f) and _size(f) == int(p["size"]):
+		if _find_pack(p):
 			continue   # уже скачано
 		_queue.append(p)
 		_total += int(p["size"])
+	_cache.save()
+
+func _start_downloads() -> void:
 	if _queue.is_empty():
 		_mount_and_load()
 	elif _dm != null and _dm_start():
@@ -80,10 +95,15 @@ func _ready() -> void:
 		_next()
 
 ## Где лежит часть: скачанная системным загрузчиком или нами самими
-func _pack_path(name: String) -> String:
-	if _ext != "" and FileAccess.file_exists(_ext + name):
-		return _ext + name
-	return DIR + name
+func _find_pack(pack: Dictionary) -> bool:
+	for folder in [_ext, DIR]:
+		if folder == "":
+			continue
+		var path: String = folder + pack.name
+		if _cache.matches(path, pack):
+			_paths[pack.name] = path
+			return true
+	return false
 
 func _size(path: String) -> int:
 	var f := FileAccess.open(path, FileAccess.READ)
@@ -94,7 +114,7 @@ func _cleanup() -> void:
 	var keep := {}
 	for p in _packs:
 		keep[p["name"]] = true
-		keep[p["name"] + ".part"] = true
+		keep[_cache.partial(p)] = true
 	var d := DirAccess.open(DIR)
 	if d:
 		for f in d.get_files():
@@ -224,7 +244,9 @@ func _dm_tick() -> void:
 		if r.is_empty():
 			left += 1
 			continue
-		if int(r[0]) == DM_SUCCESSFUL and _size(_ext + n) == int(p["size"]):
+		if int(r[0]) == DM_SUCCESSFUL and _cache.matches(_ext + n, p):
+			_paths[n] = _ext + n
+			_cache.save()
 			have += int(p["size"])
 			continue
 		if int(r[0]) == DM_SUCCESSFUL or int(r[0]) == DM_FAILED:
@@ -236,6 +258,9 @@ func _dm_tick() -> void:
 				_dm_fallback()
 				return
 			_ids[n] = _dm_enqueue(n, _queue.find(p))
+			if int(_ids[n]) < 0:
+				_dm_fallback()
+				return
 			_dm_save()
 			left += 1
 			continue
@@ -255,7 +280,7 @@ func _dm_fallback() -> void:
 	var rest := []
 	for p in _queue:
 		var n: String = p["name"]
-		if _size(_ext + n) != int(p["size"]):
+		if not _find_pack(p):
 			rest.append(p)
 			if _ids.has(n):
 				_dm.remove(PackedInt64Array([int(_ids[n])]))
@@ -371,7 +396,7 @@ func _poll() -> void:
 		HTTPClient.STATUS_CONNECTED:
 			if not _sent:
 				# Докачка: что уже лежит в .part — не качаем заново
-				var part: String = DIR + _cur["name"] + ".part"
+				var part: String = DIR + _cache.partial(_cur)
 				_got = maxi(0, _size(part)) if FileAccess.file_exists(part) else 0
 				if _got >= int(_cur["size"]):
 					_finish_part()   # уже скачано целиком (оборвалось перед переименованием)
@@ -424,7 +449,7 @@ func _on_response() -> void:
 			loc = ("https://" if _tls else "http://") + _host + loc
 		_open_url(loc)
 		return
-	var part: String = DIR + _cur["name"] + ".part"
+	var part: String = DIR + _cache.partial(_cur)
 	if code == 206 and _got > 0:
 		_file = FileAccess.open(part, FileAccess.READ_WRITE)
 		if _file:
@@ -452,17 +477,26 @@ func _finish_part() -> void:
 		_file = null
 	if _cli:
 		_cli.close()
-	var part: String = DIR + _cur["name"] + ".part"
+	var part: String = DIR + _cache.partial(_cur)
 	var sz := _size(part)
 	if sz != int(_cur["size"]):
 		if sz > int(_cur["size"]):
 			DirAccess.remove_absolute(part)
 		_soft_fail("Загрузка прервалась")
 		return
+	if FileAccess.get_sha256(part) != _cur["sha256"]:
+		DirAccess.remove_absolute(part)
+		_soft_fail("Ошибка проверки данных")
+		return
 	var dst: String = DIR + _cur["name"]
 	if FileAccess.file_exists(dst):
 		DirAccess.remove_absolute(dst)
-	DirAccess.rename_absolute(part, dst)
+	if DirAccess.rename_absolute(part, dst) != OK:
+		_fail("Не удалось сохранить данные игры")
+		return
+	_cache.remember(dst, _cur["sha256"])
+	_cache.save()
+	_paths[_cur["name"]] = dst
 	_done += int(_cur["size"])
 	_queue.pop_front()
 	_tries = 0
@@ -501,7 +535,7 @@ func _resume() -> void:
 func _mount_and_load() -> void:
 	_cli = null
 	for p in _packs:
-		var path := _pack_path(p["name"])
+		var path: String = _paths[p["name"]]
 		if not ProjectSettings.load_resource_pack(path, false):
 			DirAccess.remove_absolute(path)
 			_fail("Часть данных повреждена — нажми «Повторить», скачаю её заново.")
