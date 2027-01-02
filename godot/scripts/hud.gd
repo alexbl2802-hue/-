@@ -327,7 +327,7 @@ func _draw_boss_bar() -> void:
 	var w := 260.0
 	var x := (_enemy_bars.size.x - w) / 2.0
 	var y := 112.0
-	var t: String = boss.T["name"]
+	var t := "%s  ·  Ур. %d" % [boss.T["name"], boss.level]
 	_enemy_bars.draw_string_outline(font, Vector2(x, y), t, HORIZONTAL_ALIGNMENT_CENTER, w, 11, 3, Color(0, 0, 0, 0.5))
 	_enemy_bars.draw_string(font, Vector2(x, y), t, HORIZONTAL_ALIGNMENT_CENTER, w, 11, Color(1.0, 0.69, 0.44, 0.75))
 	var r := Rect2(x, y + 4, w, 7)

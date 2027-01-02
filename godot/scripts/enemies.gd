@@ -15,7 +15,8 @@ func spawn_all() -> void:
 		var en: CharacterBody3D = script.new()
 		var x: float = e[1]
 		var z: float = e[2]
-		en.setup(e[0], Vector3(x, WorldGen.ground_at(x, z) + 0.3, z), hero)
+		en.follows_hero_level = true
+		en.setup(e[0], Vector3(x, WorldGen.ground_at(x, z) + 0.3, z), hero, Game.level)
 		add_child(en)
 		list.append(en)
 	_update_active()
@@ -104,6 +105,8 @@ func _update_active() -> void:
 		var on: bool = e.global_position.distance_to(hero.global_position) < ACTIVE_RANGE or (e.dead and e.visible)
 		if e.dead and not e.visible:
 			on = true  # мёртвые ждут своего часа, чтобы вернуться
+		if e.follows_hero_level and e.level != Game.level:
+			e.sync_level(Game.level)
 		e.set_active(on)
 
 

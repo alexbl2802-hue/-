@@ -127,6 +127,11 @@ const LEAP_AIR := [0.28, 0.78]
 const LEAP_HIT := 0.8
 var _dodge_t := -1.0
 
+const HOBGOBLIN_LEVEL := 15
+const HOBGOBLIN_SIZE := 1.22
+var follows_hero_level := false
+var _pauldrons: Array[Node3D] = []
+
 ## Сила монстра по уровню: здоровье +35%, урон +20% за каждый уровень выше первого
 static func scaled(kind: String, lvl: int) -> Dictionary:
 	var t: Dictionary = TYPES[kind].duplicate(true)
@@ -138,12 +143,56 @@ static func scaled(kind: String, lvl: int) -> Dictionary:
 		for k in ["slam"]:
 			if t.has(k):
 				t[k]["dmg"] = roundi(t[k]["dmg"] * dmg_k)
+	# Сохраняем исходный type для добычи, опыта и заданий.
+	if kind == "goblin" and lvl >= HOBGOBLIN_LEVEL:
+		t["form"] = "hobgoblin"
+		t["name"] = "Хобгоблин"
+		t["hp"] = roundi(t["hp"] * 1.2)
+		t["dmg"] = roundi(t["dmg"] * 1.1)
+		t["reach"] *= HOBGOBLIN_SIZE
+		t["r"] *= HOBGOBLIN_SIZE
+		t["bar"] *= HOBGOBLIN_SIZE
 	return t
+
+func sync_level(lvl: int) -> void:
+	if not follows_hero_level or dead or st != "idle" or level == maxi(1, lvl):
+		return
+	var fraction := hp / float(T["hp"])
+	var old_form: String = T.get("form", "")
+	level = maxi(1, lvl)
+	T = scaled(type, level)
+	hp = maxf(1.0, roundf(fraction * T["hp"]))
+	if old_form != T.get("form", ""):
+		_apply_form()
+
+func _apply_form() -> void:
+	if type != "goblin":
+		return
+	var evolved: bool = T.get("form", "") == "hobgoblin"
+	_model.scale = Vector3.ONE * (HOBGOBLIN_SIZE if evolved else 1.0)
+	var capsule := _shape.shape as CapsuleShape3D
+	capsule.radius = T["r"]
+	capsule.height = maxf(1.2, T["r"] * 2.0 + 0.2)
+	_shape.position.y = capsule.height / 2.0
+	if evolved and _char and _pauldrons.is_empty():
+		var sk: Skeleton3D = _char.find_children("*", "Skeleton3D", true, false)[0]
+		for b in sk.get_bone_count():
+			var bone := sk.get_bone_name(b)
+			if not (bone.ends_with("LeftArm") or bone.ends_with("RightArm")):
+				continue
+			var mount := BoneAttachment3D.new()
+			sk.add_child(mount)
+			mount.bone_idx = b
+			_pauldrons.append(mount)
+			_blob(mount, 0.145, Mats.lp(0x394258, 0.35, 0.6), Vector3.ZERO)
+			_blob(mount, 0.151, Mats.lp(0xc78432, 0.4, 0.5), Vector3.ZERO).scale.y = 0.38
+	for mount in _pauldrons:
+		mount.visible = evolved
 
 func setup(kind: String, pos: Vector3, h: Node3D, lvl := 1) -> void:
 	type = kind
-	level = lvl
-	T = scaled(kind, lvl) if lvl > 1 else TYPES[kind]
+	level = maxi(1, lvl)
+	T = scaled(kind, level)
 	model = T.get("model", kind)
 	hero = h
 	home = pos
@@ -207,6 +256,7 @@ func _ready() -> void:
 			hgt = at.y
 		_add_crown(hgt, at)
 		_model.get_child(_model.get_child_count() - 1).scale = Vector3.ONE * T.get("scale", 1.0) * 0.8
+	_apply_form()
 	global_position = home
 
 # ---------- Мобы на моделях Meshy: все движения — клипы Meshy (свои у модели или перенесённые
@@ -536,6 +586,8 @@ func _animate_char() -> void:
 		else:
 			want = C["walk"][0]
 			speed = maxf(0.3, _speed_now / C["walk"][1])
+		if T.get("form", "") == "hobgoblin":
+			speed /= HOBGOBLIN_SIZE
 		if C["glb"] == SPIDER_MODEL and _ap.has_animation(want):
 			speed = _speed_now * _ap.get_animation(want).length / (LimbClips.STRIDE[want] * _char.scale.x)
 	if _ap.current_animation != want:
@@ -1054,7 +1106,8 @@ func revive() -> void:
 	collision_layer = 4
 	collision_mask = 1 | 2 | 4
 	visible = true
-	_model.scale = Vector3.ONE
+	if follows_hero_level:
+		sync_level(Game.level)
 	_model.rotation = Vector3(0, facing, 0)
 
 func reset_home() -> void:
