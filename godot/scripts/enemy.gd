@@ -108,6 +108,7 @@ var _flash_mat: StandardMaterial3D
 var _anim_on := true
 var _swing := false
 
+const HOB_MODEL := "res://models/hobgoblin.tscn"
 const GOBLIN_MODEL := "res://models/goblin.glb"
 const BUNNY_MODEL := "res://models/bunny.glb"
 var _wind_len := 0.0         # замах до первого удара (у кролика — свой у каждой атаки)
@@ -130,10 +131,13 @@ var _dodge_t := -1.0
 const HOBGOBLIN_LEVEL := 15
 const HOBGOBLIN_SIZE := 1.22
 var follows_hero_level := false
-var _pauldrons: Array[Node3D] = []
+var can_evolve := false
+var leader: Node3D
+var formation := Vector3.ZERO
+var min_level := 1
 
 ## Сила монстра по уровню: здоровье +35%, урон +20% за каждый уровень выше первого
-static func scaled(kind: String, lvl: int) -> Dictionary:
+static func scaled(kind: String, lvl: int, chosen := false) -> Dictionary:
 	var t: Dictionary = TYPES[kind].duplicate(true)
 	if lvl > 1:
 		var hp_k := 1.0 + 0.35 * (lvl - 1)
@@ -144,8 +148,9 @@ static func scaled(kind: String, lvl: int) -> Dictionary:
 			if t.has(k):
 				t[k]["dmg"] = roundi(t[k]["dmg"] * dmg_k)
 	# Сохраняем исходный type для добычи, опыта и заданий.
-	if kind == "goblin" and lvl >= HOBGOBLIN_LEVEL:
+	if chosen and kind == "goblin" and lvl >= HOBGOBLIN_LEVEL:
 		t["form"] = "hobgoblin"
+		t["model"] = "hobgoblin"
 		t["name"] = "Хобгоблин"
 		t["hp"] = roundi(t["hp"] * 1.2)
 		t["dmg"] = roundi(t["dmg"] * 1.1)
@@ -155,44 +160,31 @@ static func scaled(kind: String, lvl: int) -> Dictionary:
 	return t
 
 func sync_level(lvl: int) -> void:
-	if not follows_hero_level or dead or st != "idle" or level == maxi(1, lvl):
+	lvl = maxi(min_level,lvl)
+	if not follows_hero_level or dead or st != "idle" or level == lvl:
 		return
 	var fraction := hp / float(T["hp"])
-	var old_form: String = T.get("form", "")
-	level = maxi(1, lvl)
-	T = scaled(type, level)
+	level = lvl
+	T = scaled(type,level,can_evolve)
 	hp = maxf(1.0, roundf(fraction * T["hp"]))
-	if old_form != T.get("form", ""):
-		_apply_form()
-
-func _apply_form() -> void:
-	if type != "goblin":
-		return
-	var evolved: bool = T.get("form", "") == "hobgoblin"
-	_model.scale = Vector3.ONE * (HOBGOBLIN_SIZE if evolved else 1.0)
-	var capsule := _shape.shape as CapsuleShape3D
-	capsule.radius = T["r"]
-	capsule.height = maxf(1.2, T["r"] * 2.0 + 0.2)
-	_shape.position.y = capsule.height / 2.0
-	if evolved and _char and _pauldrons.is_empty():
-		var sk: Skeleton3D = _char.find_children("*", "Skeleton3D", true, false)[0]
-		for b in sk.get_bone_count():
-			var bone := sk.get_bone_name(b)
-			if not (bone.ends_with("LeftArm") or bone.ends_with("RightArm")):
-				continue
-			var mount := BoneAttachment3D.new()
-			sk.add_child(mount)
-			mount.bone_idx = b
-			_pauldrons.append(mount)
-			_blob(mount, 0.145, Mats.lp(0x394258, 0.35, 0.6), Vector3.ZERO)
-			_blob(mount, 0.151, Mats.lp(0xc78432, 0.4, 0.5), Vector3.ZERO).scale.y = 0.38
-	for mount in _pauldrons:
-		mount.visible = evolved
+	var next_model: String = T.get("model",type)
+	if next_model != model:
+		model = next_model
+		if combat:
+			combat.free()
+		if _char:
+			_char.free()
+		_attach_char()
+		_ap.active = _anim_on
+		var capsule := _shape.shape as CapsuleShape3D
+		capsule.radius = T["r"]
+		capsule.height = maxf(1.2,T["r"]*2.0+0.2)
+		_shape.position.y = capsule.height/2
 
 func setup(kind: String, pos: Vector3, h: Node3D, lvl := 1) -> void:
 	type = kind
-	level = maxi(1, lvl)
-	T = scaled(kind, level)
+	level = maxi(min_level, lvl)
+	T = scaled(kind, level, can_evolve)
 	model = T.get("model", kind)
 	hero = h
 	home = pos
@@ -256,7 +248,6 @@ func _ready() -> void:
 			hgt = at.y
 		_add_crown(hgt, at)
 		_model.get_child(_model.get_child_count() - 1).scale = Vector3.ONE * T.get("scale", 1.0) * 0.8
-	_apply_form()
 	global_position = home
 
 # ---------- Мобы на моделях Meshy: все движения — клипы Meshy (свои у модели или перенесённые
@@ -270,6 +261,7 @@ const CHAR_ATK := {"slash": ["Double_Combo_Attack", 0.63], "overhead": ["Attack"
 ## В Attack кисть опускается к земле на 1,10 с.
 const SLAM := ["Attack", 1.10]
 const CHARS := {
+	"hobgoblin": {"glb": HOB_MODEL, "skin": "", "scale": 1.0, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "club", "atk": CHAR_ATK},
 	"goblin": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "goblin", "scale": 0.92, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "club", "atk": CHAR_ATK},
 	"kobold": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "kobold", "scale": 1.0, "walk": ["Walk_Fight_Forward", 0.6], "run": ["Running", 3.45], "weapon": "sword", "atk": CHAR_ATK},
 	"golem": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "golem", "scale": 1.55, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "", "atk": {"slash": ["Attack", 1.07], "side": ["Charged_Slash", 1.17]}},
@@ -352,6 +344,7 @@ func _stance() -> String:
 	return C.get("stance", "Combat_Stance")
 
 ## Раскраска модели (models/skins/<имя>_base_color.jpg) и оттенок стража этажа
+static var _skins := {}
 func _apply_skin() -> void:
 	var skin: String = C["skin"]
 	var base: String = SKIN_DIR + skin + "_base_color.jpg"
@@ -361,6 +354,10 @@ func _apply_skin() -> void:
 		for si in mi.mesh.get_surface_count():
 			var src := mi.get_active_material(si)
 			if not (src is StandardMaterial3D):
+				continue
+			var key := [src, skin, T.get("tint", -1)]
+			if _skins.has(key):
+				mi.set_surface_override_material(si, _skins[key])
 				continue
 			var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
 			if skin != "" and ResourceLoader.exists(base):
@@ -374,6 +371,7 @@ func _apply_skin() -> void:
 				var tint := WorldGen.hex(T["tint"])
 				mat.albedo_color = mat.albedo_color * (tint.lerp(Color.WHITE, 0.35) * 1.25 if (skin != "" or mat.albedo_texture != null) else tint)
 			Mats.toon(mat)
+			_skins[key] = mat
 			mi.set_surface_override_material(si, mat)
 
 ## Белая вспышка при попадании — полупрозрачный слой поверх модели
@@ -398,6 +396,14 @@ func _hand_attachment() -> Array:
 	sk.add_child(att)
 	att.bone_name = sk.get_bone_name(hand)
 	att.bone_idx = hand
+	if model == "hobgoblin":
+		var grip := HandGrip.new()
+		if grip.setup(sk,"Right",0.86):
+			sk.add_child(grip)
+			var axis := grip.grip_axis
+			var across := grip.fingers_dir.slide(axis).normalized()
+			return [att,across,axis,across.cross(axis),grip.grip_point]
+		grip.free()
 	var idx := _finger(sk, hand, "RightHandIndex1")
 	var pinky := _finger(sk, hand, "RightHandPinky1")
 	if sk.find_bone(sk.get_bone_name(hand).replace("RightHand", "RightHandIndex1")) < 0:
@@ -470,13 +476,12 @@ const BLOCK_REDUCE := 0.35     # доля урона, которая прохо�
 const BLOCK_HOLD := 0.9
 var combat: AdventureCombatController
 var _block_t := -1.0
-static var _built := {}         # модель → клипы модуля уже собраны (библиотека клипов у модели общая)
 
 func _setup_combat_pack() -> void:
-	if not (C.get("glb", "") in [GOBLIN_MODEL, SKELETON_MODEL]) or C.get("weapon", "") == "":
+	if not (C.get("glb", "") in [GOBLIN_MODEL, HOB_MODEL, SKELETON_MODEL]) or C.get("weapon", "") == "":
 		return
 	var sk: Skeleton3D = _char.find_children("*", "Skeleton3D", true, false)[0]
-	if not _built.has(C["glb"]):
+	if not _ap.has_animation("sword_block_loop"):
 		var b := AdventureAnimationBuilder.new()
 		b.skeleton = sk
 		b.animation_player = _ap
@@ -486,7 +491,6 @@ func _setup_combat_pack() -> void:
 		add_child(b)
 		b.build()
 		b.queue_free()
-		_built[C["glb"]] = true
 	combat = AdventureCombatController.new()
 	combat.name = "CombatPack"
 	combat.animation_player = _ap
@@ -1138,7 +1142,9 @@ func _physics_process(dt: float) -> void:
 	var can_see: bool = not hero.dead and not hero.busy and absf(hero.global_position.y - global_position.y) < 4.0
 	if guard_room and not guard_room.in_room(hero.global_position):
 		can_see = false   # страж этажа не выходит из своей комнаты
-	var to_home := home - global_position
+	var escort: bool = is_instance_valid(leader) and not leader.dead
+	var anchor: Vector3 = leader.global_position + formation if escort else home
+	var to_home := anchor - global_position
 	to_home.y = 0
 	var home_d := to_home.length()
 	var mv := Vector3.ZERO
@@ -1147,7 +1153,11 @@ func _physics_process(dt: float) -> void:
 	match st:
 		"idle":
 			_wander_t -= dt
-			if _wander_t <= 0.0:
+			if escort:
+				_wander = anchor if home_d > 1.2 else null
+				if leader.st in ["chase","windup","recover"] and can_see:
+					st = "chase"
+			elif _wander_t <= 0.0:
 				_wander_t = randf_range(2.0, 6.0)
 				if T.get("roam", false) and randf() < 0.35:
 					_roam()
@@ -1158,13 +1168,15 @@ func _physics_process(dt: float) -> void:
 				if w.length() > 0.6:
 					mv = w.normalized()
 					sp = T.get("walk", T["speed"] * 0.35)
+					if escort:
+						sp = minf(T["speed"],maxf(1.2,home_d*1.6))
 				else:
 					_wander = null
-			if can_see and dist < T["aggro"]:
+			if can_see and dist < T["aggro"] and (not escort or home_d < 9.0):
 				st = "chase"
 		"chase":
 			# Монстр гонится долго: сдаётся, только если герой очень далеко или он сам ушёл далеко от дома
-			if not can_see or dist > T["aggro"] * 3.5 or home_d > 90.0:
+			if not can_see or dist > T["aggro"] * 3.5 or home_d > (12.0 if escort else 90.0):
 				st = "return"
 			elif dist < T["reach"]:
 				_start_attack()
@@ -1253,9 +1265,9 @@ func _physics_process(dt: float) -> void:
 				st = "idle"
 			else:
 				mv = to_home / home_d
-				sp = T["speed"] * 0.7
+				sp = T["speed"] * (1.1 if escort else 0.7)
 				hp = minf(T["hp"], hp + 10.0 * dt)
-				if can_see and dist < T["aggro"] * 0.9:
+				if can_see and dist < T["aggro"] * 0.9 and (not escort or home_d < 8.0):
 					st = "chase"
 	if sp > 0.0:
 		facing += angle_difference(facing, atan2(mv.x, mv.z)) * minf(1.0, dt * 8.0)

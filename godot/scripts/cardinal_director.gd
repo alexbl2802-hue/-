@@ -88,7 +88,7 @@ static func check_animations(parent: Node) -> Dictionary:
 			continue   # монстр ещё «спит» далеко — модель не загружена
 		ag.scan_player(players[0])
 		var sks := node.find_children("*", "Skeleton3D", true, false)
-		if not sks.is_empty() and a[0] in ["hero", "skeleton", "skeleton_king", "goblin", "kobold"]:
+		if not sks.is_empty() and a[0] in ["hero", "skeleton", "skeleton_king", "goblin", "hobgoblin", "kobold"]:
 			skel[a[0]] = CardinalAutoSkeletonRepair.audit(sks[0], _profile(sks[0]))
 	var counts := {}
 	for r in ag.reports:

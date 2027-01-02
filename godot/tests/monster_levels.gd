@@ -11,7 +11,8 @@ func run():
 		var low = es.scaled(kind, 1)
 		var high = es.scaled(kind, 15)
 		assert(high.hp > low.hp and high.dmg > low.dmg, kind)
-		assert(high.has("form") == (kind == "goblin"), kind)
+		assert(not high.has("form"))
+		assert(es.scaled(kind, 15, true).has("form") == (kind == "goblin"), kind)
 		assert(not es.scaled(kind, 14).has("form"), kind)
 		assert(not es.TYPES[kind].has("form"))
 	var game = root.get_node("Game")
@@ -40,27 +41,46 @@ func run():
 	group._update_active()
 	assert(absf(fighter.hp / fighter.T.hp - 0.5) < 0.005)
 	for e in group.list:
-		assert(e.level == 15)
-		if e.type == "goblin":
-			assert(e.T.name == "Хобгоблин" and e._pauldrons.size() == 2)
-			assert(e._model.scale.x > 1 and e._ap.has_animation("Attack"))
-		else:
-			assert(not e.T.has("form"))
-	fighter.dead = true
-	game.level = 16
-	fighter.revive()
-	assert(fighter.level == 16 and fighter.hp == fighter.T.hp)
-	assert(fighter._pauldrons.size() == 2 and fighter._model.scale.x > 1)
-	var fresh = es.new()
-	fresh.setup("goblin", Vector3.ZERO, hero, 16)
-	root.add_child(fresh)
-	assert(fresh.T == fighter.T and fresh._model.scale == fighter._model.scale)
-	game.level = 1
-	group._update_active()
-	assert(fighter.T.name == "Гоблин" and not fighter._pauldrons[0].visible)
-	assert(fresh.level == 16)
-	print("Levels OK ", es.TYPES.size(), " valley ", group.list.size(), " evolved ", goblins)
-	fresh.free()
+		assert(e.level == 15 and not e.T.has("form"))
+	var hills = load("res://scripts/highlands.gd")
+	assert(WorldGen.seg == 480 and WorldGen.step == 2.5)
+	var world := Node3D.new()
+	root.add_child(world)
+	hills.build(world)
+	assert(world.get_child_count() == 2)
+	var count := 0
+	for camp in group.camps:
+		goblins += hills.SQUAD.size()
+		if not camp.chosen:
+			continue
+		count += 1
+		hero.position = Vector3(camp.center.x, 33, camp.center.y)
+		var first: int = group.list.size()
+		group._update_active()
+		assert(camp.loaded)
+		var captain = group.list[first]
+		var loaded: int = group.list.size()
+		group._update_active()
+		assert(group.list.size() == loaded)
+		assert(captain.T.name == "Хобгоблин")
+		assert(captain._ap.has_animation("Attack"))
+		var sk = captain._char.find_children("*","Skeleton3D",true,false)[0]
+		assert(sk.get_bone_count()==54)
+		for j in range(1,4):
+			var guard = group.list[first+j]
+			assert(guard.leader == captain and guard.model=="goblin")
+		captain.dead = true
+		captain.revive()
+		assert(captain.T.name == "Хобгоблин")
+	assert(count == 2 and goblins == count*100)
+	fighter.can_evolve = true
+	fighter.sync_level(14)
+	fighter.sync_level(15)
+	assert(fighter.model == "hobgoblin")
+	fighter.sync_level(14)
+	assert(fighter.model == "goblin")
+	print("Levels OK ", es.TYPES.size(), " goblins ", goblins, " evolved ", count)
 	group.free()
+	world.free()
 	hero.free()
 	quit()

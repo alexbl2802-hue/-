@@ -182,6 +182,7 @@ const WATER_SHADER := "res://shaders/water/water_lake.gdshader"   # глубин
 
 func build() -> void:
 	_build_terrain()
+	preload("res://scripts/highlands.gd").build(self)
 	_build_water()
 	_build_vegetation()
 	_build_rocks()

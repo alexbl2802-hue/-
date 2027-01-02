@@ -1,6 +1,10 @@
 ## Все монстры долины. Монстры далеко от героя «спят», чтобы телефон не тратил силы.
 extends Node3D
 
+const Hills := preload("res://scripts/highlands.gd")
+const EVOLUTION_INTERVAL := 100
+var camps: Array[Dictionary] = []
+
 const ACTIVE_RANGE := 110.0
 
 var hero: Node3D
@@ -11,7 +15,10 @@ var _check_t := 0.0
 
 func spawn_all() -> void:
 	var script := preload("res://scripts/enemy.gd")
+	var population := 0
 	for e in WorldGen.props["enemies"]:
+		if e[0] == "goblin":
+			population += 1
 		var en: CharacterBody3D = script.new()
 		var x: float = e[1]
 		var z: float = e[2]
@@ -19,7 +26,36 @@ func spawn_all() -> void:
 		en.setup(e[0], Vector3(x, WorldGen.ground_at(x, z) + 0.3, z), hero, Game.level)
 		add_child(en)
 		list.append(en)
+	# Сначала считаем постоянные места. Выбор не зависит от порядка загрузки или смертей.
+	var sites := Hills.patrols()
+	population += (sites.size()+Hills.CAVES.size())*Hills.SQUAD.size()
+	var quota := floori(float(population)/EVOLUTION_INTERVAL)
+	# В первую очередь эволюционируют предводители пещерных отрядов.
+	for site in Hills.CAVES + sites:
+		camps.append({"center":site, "chosen":camps.size() < quota, "loaded":false})
 	_update_active()
+
+func _spawn_camp(camp: Dictionary) -> void:
+	var center: Vector2 = camp.center
+	var captain: Node3D
+	for i in Hills.SQUAD.size():
+		var offset: Vector2 = Hills.SQUAD[i]
+		if camp.chosen:
+			offset = offset.rotated(signf(center.x)*PI/2)
+		var p := center + offset
+		var en = preload("res://scripts/enemy.gd").new()
+		en.follows_hero_level = true
+		en.min_level = en.HOBGOBLIN_LEVEL if camp.chosen else 1
+		en.can_evolve = camp.chosen and i == 0
+		en.setup("goblin",Vector3(p.x,WorldGen.ground_at(p.x,p.y)+0.3,p.y),hero,Game.level)
+		if i == 0:
+			captain = en
+		else:
+			en.leader = captain
+			en.formation = Vector3(offset.x,0,offset.y)
+		add_child(en)
+		list.append(en)
+	camp.loaded = true
 
 ## Монстры подземелья: скелеты/пауки и кобольды — по двое на каждом месте появления
 func spawn_dungeon(d: Node3D) -> void:
@@ -101,11 +137,15 @@ func _process(dt: float) -> void:
 func _update_active() -> void:
 	if not hero:
 		return
+	var pos := Vector2(hero.global_position.x,hero.global_position.z)
+	for camp in camps:
+		if not camp.loaded and pos.distance_to(camp.center) < ACTIVE_RANGE + 25.0 and absf(hero.global_position.y) < 160:
+			_spawn_camp(camp)
 	for e in list:
 		var on: bool = e.global_position.distance_to(hero.global_position) < ACTIVE_RANGE or (e.dead and e.visible)
 		if e.dead and not e.visible:
 			on = true  # мёртвые ждут своего часа, чтобы вернуться
-		if e.follows_hero_level and e.level != Game.level:
+		if e.follows_hero_level and e.level != maxi(e.min_level,Game.level):
 			e.sync_level(Game.level)
 		e.set_active(on)
 

@@ -73,7 +73,7 @@ func _wanted() -> Dictionary:
 		for n in clips:
 			if not out[glb]["clips"].has(n):
 				out[glb]["clips"].append(n)
-		if k in ["goblin", "kobold", "skeleton", "skeleton_king", "golem", "rabbit"]:
+		if k in ["goblin", "hobgoblin", "kobold", "skeleton", "skeleton_king", "golem", "rabbit"]:
 			out[glb]["humanoid"] = true
 	# Проверяем каждый тип отдельно, включая боссов с общей моделью.
 	for kind in es.TYPES:

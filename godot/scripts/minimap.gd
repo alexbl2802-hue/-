@@ -73,6 +73,10 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(1, 0.86, 0.63, 0.4), false, 2.0)
 	if not world:
 		return
+	for cave in preload("res://scripts/highlands.gd").CAVES:
+		var pt := _to_map(cave.x,cave.y)
+		draw_circle(pt,4.5,Color("#efad52"))
+		draw_circle(pt+Vector2(0,1),2.7,Color("#291e20"))
 	for e in world.entrances:
 		var p := _to_map(e["x"], e["z"])
 		draw_circle(p, 5.0, Color.BLACK)
