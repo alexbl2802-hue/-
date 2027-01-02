@@ -75,6 +75,27 @@ func _wanted() -> Dictionary:
 				out[glb]["clips"].append(n)
 		if k in ["goblin", "kobold", "skeleton", "skeleton_king", "golem", "rabbit"]:
 			out[glb]["humanoid"] = true
+	# Проверяем каждый тип отдельно, включая боссов с общей моделью.
+	for kind in es.TYPES:
+		var t: Dictionary = es.TYPES[kind]
+		var model: String = t.get("model", kind)
+		for special in ["slam", "spikes", "spit"]:
+			if not t.has(special):
+				continue
+			var c: Dictionary = chars.get(model, {})
+			var slam: Array = c.get("slam", [])
+			var clip: String = c.get("aim", "")
+			var impact := 0.0
+			if special == "slam":
+				clip = slam[0] if slam.size() == 2 else ""
+				impact = slam[1] if slam.size() == 2 else 0.0
+			if clip.is_empty() or t[special].get("aim", 0.0) <= 0 or (special == "slam" and impact <= 0):
+				add("ERROR", "SPECIAL_CONFIG", kind, "Не настроена анимация или время атаки " + special)
+				continue
+			var entry: Dictionary = out[c["glb"]]
+			if not entry.has("specials"):
+				entry["specials"] = []
+			entry["specials"].append([kind, clip, impact])
 	return out
 
 
@@ -115,6 +136,12 @@ func audit_models() -> void:
 		if aps.is_empty() or sks.is_empty():
 			add("ERROR", "NO_MODEL", who, "в модели нет анимаций или скелета")
 		else:
+			var ap: AnimationPlayer = aps[0]
+			for spec in w[glb].get("specials", []):
+				if not ap.has_animation(spec[1]):
+					add("ERROR", "NO_CLIP", spec[0], "Нет анимации спецатаки " + spec[1])
+				elif ap.get_animation(spec[1]).length < spec[2]:
+					add("ERROR", "SPECIAL_TIME", spec[0], "Удар за пределами клипа " + spec[1])
 			await _audit(who, aps[0], sks[0], w[glb]["clips"], w[glb]["humanoid"], inst)
 		inst.free()
 

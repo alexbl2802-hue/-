@@ -216,12 +216,14 @@ const SPIDER_MODEL := "res://models/spider.glb"
 const SKIN_DIR := "res://models/skins/"
 ## Удары монстров-людей — из присланного файла (tools/rig_from_mannequin.py): [клип, момент удара]
 const CHAR_ATK := {"slash": ["Double_Combo_Attack", 0.63], "overhead": ["Attack", 1.07], "side": ["Axe_Spin_Attack", 0.87]}
+## В Attack кисть опускается к земле на 1,10 с.
+const SLAM := ["Attack", 1.10]
 const CHARS := {
-	"goblin": {"glb": GOBLIN_MODEL, "skin": "goblin", "scale": 0.92, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "club", "atk": CHAR_ATK},
-	"kobold": {"glb": GOBLIN_MODEL, "skin": "kobold", "scale": 1.0, "walk": ["Walk_Fight_Forward", 0.6], "run": ["Running", 3.45], "weapon": "sword", "atk": CHAR_ATK},
-	"golem": {"glb": GOBLIN_MODEL, "skin": "golem", "scale": 1.55, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "", "atk": {"slash": ["Attack", 1.07], "side": ["Charged_Slash", 1.17]}},
+	"goblin": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "goblin", "scale": 0.92, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "club", "atk": CHAR_ATK},
+	"kobold": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "kobold", "scale": 1.0, "walk": ["Walk_Fight_Forward", 0.6], "run": ["Running", 3.45], "weapon": "sword", "atk": CHAR_ATK},
+	"golem": {"slam": SLAM, "glb": GOBLIN_MODEL, "skin": "golem", "scale": 1.55, "walk": ["Slow_Orc_Walk", 0.27], "run": ["Running", 3.45], "weapon": "", "atk": {"slash": ["Attack", 1.07], "side": ["Charged_Slash", 1.17]}},
 	"skeleton": {"glb": SKELETON_MODEL, "skin": "", "scale": 1.0, "stance": "Combat_Stance", "walk": ["Walk_Fight_Forward", 0.6], "run": ["Lean_Forward_Sprint", 3.2], "weapon": "sword", "atk": CHAR_ATK, "hit": "Hit"},
-	"skeleton_king": {"glb": SKELETON_MODEL, "skin": "", "scale": 1.1, "stance": "Combat_Stance", "walk": ["Walk_Fight_Forward", 0.6], "run": ["Lean_Forward_Sprint", 3.2], "weapon": "great", "atk": CHAR_ATK, "hit": "Hit"},
+	"skeleton_king": {"slam": SLAM, "glb": SKELETON_MODEL, "skin": "", "scale": 1.1, "stance": "Combat_Stance", "walk": ["Walk_Fight_Forward", 0.6], "run": ["Lean_Forward_Sprint", 3.2], "weapon": "great", "atk": CHAR_ATK, "hit": "Hit"},
 	# Звери — присланные модели с движениями (meshy/beasts, tools/beasts_from_user.py)
 	"wolf": {"glb": WOLF_MODEL, "spring": ["Bone_017", "Bone_015"], "skin": "", "scale": 0.85, "stance": "Idle", "walk": ["Wolf_Walk", 0.75], "run": ["Wolf_Run", 4.9], "weapon": "", "atk": {"slash": ["Wolf_Bite", 0.35], "side": ["Wolf_Paw_Swipe", 0.35]}, "hit": "Hit", "aim": "Wolf_Tail_Spike_Shot", "tail": "Bone_015", "crown": Vector3(0, 1.55, 1.3)},
 	"spider": {"glb": SPIDER_MODEL, "skin": "", "scale": 0.6, "stance": "Idle", "walk": ["Spider_Walk", 1.2], "run": ["Spider_Chase", 3.5], "weapon": "", "atk": {"slash": ["Spider_Double_Claw", 0.4]}, "hit": "Hit", "aim": "Spider_Venom_Spit", "crown": Vector3(0, 1.45, 0.6)},
@@ -487,6 +489,14 @@ func _animate_char() -> void:
 		_ap.speed_scale = 2.0
 		return
 	var hit_anim: String = C.get("hit", "Hit_Reaction")
+	if st == "aim" and T.has("slam") and C.has("slam"):
+		var slam: Array = C["slam"]
+		if _ap.has_animation(slam[0]):
+			if _t == 0.0 or _ap.current_animation != slam[0]:
+				_ap.play(slam[0], 0.08)
+				_ap.seek(0.0, true)
+			_ap.speed_scale = slam[1] / T["slam"]["aim"]
+			return
 	if st == "aim" and _ap.has_animation(C.get("aim", "")):
 		if _ap.current_animation != C["aim"]:
 			_ap.play(C["aim"], 0.1)
@@ -792,6 +802,10 @@ func _special() -> Dictionary:
 ## Удар о землю: всё в радиусе получает урон
 func _slam(dist: float) -> void:
 	var sl: Dictionary = T["slam"]
+	# Физика и отрисовка могут идти с разной частотой.
+	if _ap and C.has("slam") and _ap.current_animation == C["slam"][0]:
+		_ap.seek(C["slam"][1], true)
+		_ap.speed_scale = 1.0
 	Fx.ring(global_position + Vector3(0, 0.15, 0), Color(0.85, 0.75, 0.6, 0.9), sl["radius"], 0.45)
 	if dist < sl["radius"] and absf(hero.global_position.y - global_position.y) < 2.0:
 		hero.take_damage(sl["dmg"], global_position, self, "slam")
