@@ -12,7 +12,7 @@ signal finished
 const REPORT := "user://animate_audit.json"
 const TILT_MAX := 55.0
 const NO_TILT := ["death", "die", "dead", "roll", "dodge", "fall", "knock", "lie", "sleep", "crawl", "jump", "flip", "dash", "spin", "stun", "down", "get_up", "getup"]
-const GAIT := ["walk", "run", "sprint", "chase"]
+const GAIT := ["walk", "walking", "run", "running", "sprint", "sprinting", "chase", "chasing"]
 const NOT_STRAIGHT := ["left", "right", "turn", "strafe", "side", "diagonal", "back", "circle"]
 const NOT_LOOP := ["turn", "stop", "start", "to_", "sudden", "jump", "land"]
 
@@ -104,7 +104,7 @@ func _hero_clips() -> Array:
 	var m: Dictionary = hero.get_script().get_script_constant_map()
 	for k in m:
 		var v = m[k]
-		if v is String and (k.begins_with("A_") or k.ends_with("_CLIP") or k == "RUN_FIGHT"):
+		if v is String and (k.begins_with("A_") or k.ends_with("_CLIP")):
 			out.append(v)
 		elif v is Array and k.ends_with("CLIPS"):
 			for a in v:
@@ -124,6 +124,19 @@ func audit_models() -> void:
 		await _audit("Герой", hap, hsk, _hero_clips(), true, hero.get("_char"))
 	else:
 		add("ERROR", "NO_MODEL", "Герой", "нет модели или скелета")
+	var stage := Node3D.new()
+	stage.visible = false
+	add_child(stage)
+	for path in [HouseModel.NPC_BLACKSMITH, HouseModel.NPC_ALCHEMIST]:
+		var npc := HouseModel.npc(stage, path, Vector3.ZERO, 0)
+		var ap := npc.find_child("AnimationPlayer", true, false) as AnimationPlayer if npc else null
+		var sk := npc.find_child("Skeleton3D", true, false) as Skeleton3D if npc else null
+		var work := "Forge" if path == HouseModel.NPC_BLACKSMITH else "MixPotion"
+		if ap and sk:
+			await _audit(path.get_file(), ap, sk, ["Idle", work], true, npc)
+		else:
+			add("ERROR", "NO_MODEL", path, "У жителя нет модели, скелета или проигрывателя")
+	stage.queue_free()
 	var w := _wanted()
 	for glb in w:
 		var who: String = ", ".join(w[glb]["names"])
@@ -137,6 +150,8 @@ func audit_models() -> void:
 			add("ERROR", "NO_MODEL", who, "в модели нет анимаций или скелета")
 		else:
 			var ap: AnimationPlayer = aps[0]
+			if glb == "res://models/spider.glb":
+				preload("res://scripts/anim/limb_clips.gd").spider(ap, sks[0])
 			for spec in w[glb].get("specials", []):
 				if not ap.has_animation(spec[1]):
 					add("ERROR", "NO_CLIP", spec[0], "Нет анимации спецатаки " + spec[1])
@@ -223,7 +238,8 @@ func _audit_clip(who: String, name: String, anim: Animation, sk: Skeleton3D, to_
 				add("ERROR", "BAD_KEYS", who, "«%s»: неверные значения ключей (NaN) у кости %s" % [name, sk.get_bone_name(b)])
 	if not lost.is_empty():
 		add("WARNING", "NO_BONE", who, "«%s»: анимирует кости, которых нет в скелете: %s" % [name, ", ".join(lost.slice(0, 6))])
-	var gait := GAIT.any(func(g): return low.contains(g))
+	var words := name.to_snake_case().replace("-", "_").split("_")
+	var gait := GAIT.any(func(g): return g in words)
 	# Ноги без анимации в ходьбе и беге
 	if gait:
 		var still: Array = []
@@ -385,6 +401,12 @@ func _feet(sk: Skeleton3D, rest: Array, lo: float, height: float) -> Array:
 			out.append(b)
 	if not out.is_empty():
 		return out
+	for name in preload("res://scripts/anim/limb_clips.gd").FEET:
+		if sk.find_bone(name) >= 0:
+			out.append(sk.find_bone(name))
+	if out.size() == 6:
+		return out
+	out.clear()
 	for b in sk.get_bone_count():
 		if sk.get_bone_children(b).is_empty() and sk.get_bone_parent(b) >= 0 and rest[b].origin.y < lo + height * 0.25:
 			out.append(b)   # концы лап у земли
@@ -393,7 +415,7 @@ func _feet(sk: Skeleton3D, rest: Array, lo: float, height: float) -> Array:
 ## Шаг, бег и спринт героя по ключевым позам (метод контактов: контакт → опускание → проход →
 ## подъём): опускается ли таз при постановке ноги, есть ли у бега фаза полёта (обе ноги в воздухе),
 ## уходит ли опорная стопа назад (длина шага); результат и замеры — в отчёт
-const GAIT_CLIPS := {"Walking": "walk", "Walk_Fight_Forward": "walk", "Kirito_Sword_Run": "run", "Sword_Run": "run", "RunFast": "sprint"}
+const GAIT_SLOTS := {"WALK_PLAIN": "walk", "WALK_CLIP": "walk", "RUN_CLIP": "run", "SPRINT_CLIP": "sprint"}
 
 func audit_gait() -> void:
 	var path := "res://models/hero.glb"
@@ -416,10 +438,12 @@ func audit_gait() -> void:
 		n.queue_free()
 		return
 	var x := _to_model(sk, n)
-	for clip in GAIT_CLIPS:
+	var slots: Dictionary = load("res://scripts/hero.gd").get_script_constant_map()
+	for slot in GAIT_SLOTS:
+		var clip: String = slots[slot]
 		if not ap.has_animation(clip):
 			continue
-		var kind: String = GAIT_CLIPS[clip]
+		var kind: String = GAIT_SLOTS[slot]
 		var anim := ap.get_animation(clip)
 		ap.play(clip)
 		var steps := 120

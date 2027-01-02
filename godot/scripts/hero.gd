@@ -210,8 +210,6 @@ func _attach_character() -> void:
 		_anim.get_animation(A_STANCE).loop_mode = Animation.LOOP_LINEAR
 	if _anim.has_animation(BACKSTEP_CLIP):
 		_anim.get_animation(BACKSTEP_CLIP).loop_mode = Animation.LOOP_LINEAR
-	if _anim.has_animation(RUN_FIGHT):
-		_anim.get_animation(RUN_FIGHT).loop_mode = Animation.LOOP_LINEAR
 	for n in [WALK_CLIP, RUN_CLIP, "MS_strafe_left", "MS_strafe_right"]:
 		if _anim.has_animation(n):
 			_anim.get_animation(n).loop_mode = Animation.LOOP_LINEAR
@@ -873,7 +871,7 @@ const RUN_CLIP := "Kirito_Sword_Run"               # бег героя (из м�
 const WALK_PLAIN := "Walking"                       # обычный шаг
 const SPRINT_CLIP := "RunFast"                      # быстрый бег: длинный шаг, долгая фаза полёта
 const STRIDE_M := {"Walking": 1.61, "Walk_Fight_Forward": 1.14, "Kirito_Sword_Run": 5.37, "RunFast": 12.49,
-	"Sword_Run": 3.0, "Walk_Backward_with_Sword": 0.6, "MS_strafe_left": 0.33, "MS_strafe_right": 0.33}
+	"Walk_Backward_with_Sword": 0.6, "MS_strafe_left": 0.33, "MS_strafe_right": 0.33}
 const SIDESTEP_SPEED := 1.0    # м/с: приставной шаг в блоке (клип Moveset — шаг 0,33 м за секунду клипа)
 var _sidestep := 0             # в блоке идёт вбок: 1 — влево, −1 — вправо
 const LOCO_WALK_TOP := 2.2     # м/с: до этой скорости — шаг
@@ -958,7 +956,6 @@ func _jump_lift(t: float) -> float:
 			var b: Array = JUMP_TOE[i]
 			return lerpf(a[1], b[1], (t - a[0]) / (b[0] - a[0])) * CHAR_SCALE
 	return 0.0
-const RUN_FIGHT := "Sword_Run"                      # бег, когда рядом враги — присланный клип
 const FIGHT_NEAR := 12.0
 ## Комбо из трёх ударов: [клип, момент удара в клипе (с)]
 ## (два удара — отрезки серии Double_Combo_Attack, третий — сильный удар из Attack; tools/rig_from_mannequin.py)

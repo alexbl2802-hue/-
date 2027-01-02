@@ -67,7 +67,7 @@ const TYPES := {
 		"spit": {"near": 4.0, "far": 14.0, "cd": 3.0, "aim": 0.5, "count": 3, "speed": 16.0}},
 	"thorn_beast": {"name": "Тернистый зверь", "model": "wolf", "tint": 0x6a9a48, "hp": 210, "dmg": 28, "speed": 6.0, "r": 0.75, "aggro": 16.0, "reach": 2.2, "cd": 0.9, "windup": 0.25, "bar": 2.2, "scale": 1.35,
 		"spikes": {"near": 4.0, "far": 14.0, "cd": 2.2, "aim": 0.4, "count": 6, "speed": 22.0}},
-	"kobold": {"name": "Кобольд", "hp": 130, "dmg": 23, "speed": 4.2, "r": 0.45, "aggro": 13.0, "reach": 2.0, "cd": 0.85, "windup": 0.06, "bar": 2.1},
+	"kobold": {"name": "Кобольд", "hp": 130, "dmg": 23, "speed": 4.2, "r": 0.45, "aggro": 13.0, "reach": 2.0, "cd": 0.85, "windup": 0.12, "bar": 2.1},
 }
 const GRAVITY := 25.0
 
@@ -212,6 +212,7 @@ func _ready() -> void:
 # ---------- Мобы на моделях Meshy: все движения — клипы Meshy (свои у модели или перенесённые
 const WOLF_MODEL := "res://models/wolf.glb"
 const SKELETON_MODEL := "res://models/skeleton.glb"   # присланный скелет-воин со своими движениями
+const LimbClips := preload("res://scripts/anim/limb_clips.gd")
 const SPIDER_MODEL := "res://models/spider.glb"
 const SKIN_DIR := "res://models/skins/"
 ## Удары монстров-людей — из присланного файла (tools/rig_from_mannequin.py): [клип, момент удара]
@@ -240,6 +241,8 @@ func _attach_char() -> void:
 	_char.scale = Vector3.ONE * C["scale"]
 	_model.add_child(_char)
 	_ap = _char.find_children("*", "AnimationPlayer", true, false)[0]
+	if C["glb"] == SPIDER_MODEL:
+		LimbClips.spider(_ap, _char.find_children("*", "Skeleton3D", true, false)[0])
 	_add_spring()
 	_ap.playback_default_blend_time = 0.15
 	for n in [_stance(), C["walk"][0], C["run"][0]]:
@@ -527,12 +530,14 @@ func _animate_char() -> void:
 		return
 	if _moving:
 		# Темп шага по длине шага клипа — ноги не скользят
-		if _speed_now > 1.4:
+		if _speed_now > (2.0 if C["glb"] == SPIDER_MODEL else 1.4):
 			want = C["run"][0]
 			speed = _speed_now / C["run"][1]
 		else:
 			want = C["walk"][0]
 			speed = maxf(0.3, _speed_now / C["walk"][1])
+		if C["glb"] == SPIDER_MODEL and _ap.has_animation(want):
+			speed = _speed_now * _ap.get_animation(want).length / (LimbClips.STRIDE[want] * _char.scale.x)
 	if _ap.current_animation != want:
 		_ap.play(want)
 	_ap.speed_scale = speed
@@ -1138,6 +1143,8 @@ func _physics_process(dt: float) -> void:
 		"windup":
 			facing += angle_difference(facing, atan2(to_hero.x, to_hero.z)) * minf(1.0, dt * 10.0)
 			if _t >= _wind_len:
+				if model == "kobold" and _ap and C.atk.has(_atk) and _ap.current_animation == C.atk[_atk][0]:
+					_ap.seek(C.atk[_atk][1], true)
 				st = "recover"
 				_t = 0.0
 				if T.get("lunge", false):
@@ -1225,6 +1232,10 @@ func _physics_process(dt: float) -> void:
 	velocity.z = hv.z
 	velocity.y = 0.0 if is_on_floor() else velocity.y - GRAVITY * dt
 	move_and_slide()
+	if _char and C["glb"] == SPIDER_MODEL and _moving:
+		var moved := get_position_delta()
+		_speed_now = Vector2(moved.x, moved.z).length() / dt
+		_moving = _speed_now > 0.1
 	_model.rotation.y = facing
 	# Реакция на удар: корпус качнуло от удара, потом пружиной обратно
 	_tilt = _tilt.lerp(Vector2.ZERO, minf(1.0, dt * 9.0))

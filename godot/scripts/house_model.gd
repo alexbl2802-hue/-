@@ -66,7 +66,7 @@ static func _xf_to(root: Node3D, n: Node3D) -> Transform3D:
 		cur = cur.get_parent()
 	return t
 
-## Житель: модель в натуральный рост, лицом (ось +Z модели) по yaw, стоит и дышит (клип «Idle»).
+## Житель: модель в натуральный рост, лицом (ось +Z модели) по yaw, работает у лавки.
 static func npc(parent: Node3D, path: String, pos: Vector3, yaw: float) -> Node3D:
 	var ps := _scene(path)
 	if ps == null:
@@ -98,6 +98,8 @@ static func npc(parent: Node3D, path: String, pos: Vector3, yaw: float) -> Node3
 		n.add_child(combat)
 	if ap:
 		var clip := "Idle" if ap.has_animation("Idle") else ""
+		if sk and clip != "" and path in [NPC_BLACKSMITH, NPC_ALCHEMIST]:
+			clip = preload("res://scripts/anim/limb_clips.gd").workshop(n, ap, sk, path == NPC_BLACKSMITH)
 		if clip != "":
 			ap.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 			ap.play(clip)
